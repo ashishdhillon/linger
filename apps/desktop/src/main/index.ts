@@ -19,7 +19,11 @@ import {
 } from "electron";
 
 import { lingerHome } from "@linger/local-installation/home";
-import { isValidSemver } from "@linger/local-installation/localmodels-active";
+import {
+  ENV_DESKTOP_UPDATE_CHANNEL,
+  ENV_LOCALMODELS_UPDATE_CHANNEL,
+  isValidSemver,
+} from "@linger/local-installation/localmodels-active";
 
 import { matchLanguage, translator } from "../i18n/language.js";
 import { AppLifecycle, quitRequested } from "./app-window.js";
@@ -1320,6 +1324,14 @@ async function daemonEnv(
   const kitFeedUrl = process.env.LINGER_LOCALMODELS_KIT_FEED_URL?.trim();
   if (kitFeedUrl) {
     env.LINGER_LOCALMODELS_KIT_FEED_URL = kitFeedUrl;
+  }
+  const kitUpdateChannel = process.env[ENV_LOCALMODELS_UPDATE_CHANNEL]?.trim();
+  if (kitUpdateChannel) {
+    env[ENV_LOCALMODELS_UPDATE_CHANNEL] = kitUpdateChannel;
+  }
+  const desktopUpdateChannel = process.env[ENV_DESKTOP_UPDATE_CHANNEL]?.trim();
+  if (desktopUpdateChannel) {
+    env[ENV_DESKTOP_UPDATE_CHANNEL] = desktopUpdateChannel;
   }
   if (toolsNodePath) env.LINGER_TOOLS_NODE_PATH = toolsNodePath;
   const toolsDir = computerToolsDirectory();

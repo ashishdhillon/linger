@@ -242,6 +242,7 @@ describe("ComputerDaemonModule", () => {
     expect(child!.env).toEqual({
       HOME: "/Users/me",
       LINGER_CODEX_PATH: "/opt/codex",
+      LINGER_LOCALMODELS_UPDATE_CHANNEL: "stable",
       [TOKEN_ENV]: TOKEN,
     });
     if (process.platform !== "win32")
@@ -388,6 +389,7 @@ describe("ComputerDaemonModule", () => {
       LINGER_CODEX_PATH: "/opt/codex",
       LINGER_PI_PATH: "/home/me/.linger/runtime/pi/pi",
       PI_CODING_AGENT_DIR: "/home/me/.linger/runtime/pi-agent",
+      LINGER_LOCALMODELS_UPDATE_CHANNEL: "stable",
       [TOKEN_ENV]: TOKEN,
     });
     const written = JSON.parse(readFileSync(child.configFile, "utf8"));
@@ -486,6 +488,7 @@ describe("ComputerDaemonModule", () => {
     expect(children[0]!.env).toEqual({
       HOME: "/Users/me",
       PATH: "/opt/homebrew/bin:/usr/bin",
+      LINGER_LOCALMODELS_UPDATE_CHANNEL: "stable",
       [TOKEN_ENV]: TOKEN,
     });
   });
@@ -1196,5 +1199,64 @@ describe("ComputerDaemonModule Computer Use tracking", () => {
     );
     expect(children[0]!.env.NO_PROXY).toBeUndefined();
     await daemon.stop();
+  });
+
+  it("maps Desktop updateChannel to LINGER_LOCALMODELS_UPDATE_CHANNEL and restarts cleanly when idle on channel changes", async () => {
+    const { daemon, ctx, bus, config, children } = setup();
+    await daemon.start(ctx);
+    expect(children).toHaveLength(1);
+    expect(children[0]!.env.LINGER_LOCALMODELS_UPDATE_CHANNEL).toBe("stable");
+
+    // Busy operations defer the restart until idle.
+    children[0]!.status("connected", 1);
+    config.update({ updateChannel: "beta" });
+    bus.emit("update.channel_changed", "beta");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(children).toHaveLength(1);
+    expect(children[0]!.stopped).toBe(false);
+
+    // Once active operations drop to 0, daemon restarts on "next".
+    children[0]!.status("connected", 0);
+    await vi.waitFor(() => expect(children).toHaveLength(2));
+    expect(children[0]!.stopped).toBe(true);
+    expect(children[1]!.env.LINGER_LOCALMODELS_UPDATE_CHANNEL).toBe("next");
+
+    // Switching beta -> canary keeps the same effective kit channel ("next"), so no restart.
+    config.update({ updateChannel: "canary" });
+    bus.emit("update.channel_changed", "canary");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(children).toHaveLength(2);
+
+    // Switching back canary -> stable restarts daemon back onto "stable".
+    config.update({ updateChannel: "stable" });
+    bus.emit("update.channel_changed", "stable");
+    await vi.waitFor(() => expect(children).toHaveLength(3));
+    expect(children[2]!.env.LINGER_LOCALMODELS_UPDATE_CHANNEL).toBe("stable");
+    await daemon.stop();
+  });
+
+  it("honors explicit LINGER_LOCALMODELS_UPDATE_CHANNEL and LINGER_UPDATE_CHANNEL env overrides", async () => {
+    const { daemon, ctx, config, children } = setup({
+      env: {
+        HOME: "/Users/me",
+        LINGER_LOCALMODELS_UPDATE_CHANNEL: "stable",
+        LINGER_UPDATE_CHANNEL: "canary",
+      },
+    });
+    config.update({ updateChannel: "canary" });
+    await daemon.start(ctx);
+    expect(children).toHaveLength(1);
+    expect(children[0]!.env.LINGER_LOCALMODELS_UPDATE_CHANNEL).toBe("stable");
+    await daemon.stop();
+
+    const envFallback = setup({
+      env: { HOME: "/Users/me", LINGER_UPDATE_CHANNEL: "beta" },
+    });
+    await envFallback.daemon.start(envFallback.ctx);
+    expect(envFallback.children).toHaveLength(1);
+    expect(envFallback.children[0]!.env.LINGER_LOCALMODELS_UPDATE_CHANNEL).toBe(
+      "next",
+    );
+    await envFallback.daemon.stop();
   });
 });

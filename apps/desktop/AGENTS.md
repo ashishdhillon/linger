@@ -1043,7 +1043,10 @@ Gateway and runs Agents. The daemon exits with the app.
   daemon's log records, when present, or the `panic:` line for a Go panic.
   A synchronous launch failure logs the error as `computer_daemon.launch_failed`.
   Invalid launch arguments are reported without their values.
-  New folders or a new name restart the daemon once tasks finish.
+  New folders, a new name, or a Desktop `updateChannel` change that alters
+  the resolved `LINGER_LOCALMODELS_UPDATE_CHANNEL` (`beta`/`canary` -> `next`,
+  `stable` -> `stable`, honoring explicit env overrides) restart the daemon
+  once tasks finish (`update.channel_changed` emitted by `IPC.updateSetChannel`).
   On macOS it writes `{"type":"hello","features":["permissions.v1"]}` to
   the daemon's stdin after spawn and answers `permission.request` lines with
   `permission.response` from `src/main/system-permissions.ts` (the app's

@@ -233,7 +233,7 @@ func run(args []string) (resultErr error) {
 			StateDirectory: tool.StateDirectory, BaseDirectory: tool.BaseDirectory,
 		}
 	}
-	localModelsToolHandle, startupKitRes := resolveStartupLocalModelsTool(localModelsTool, environment, true)
+	localModelsToolHandle, startupKitRes := resolveStartupLocalModelsToolWithChannel(localModelsTool, computer.LocalModelsUpdateChannel, environment, true, nil)
 	bundledLocalModelsTool := startupKitRes.BundledTool
 	if bundledLocalModelsTool == nil && localModelsTool != nil {
 		copied := *localModelsTool
@@ -1162,6 +1162,7 @@ func buildDaemonKitUpdaterOptions(
 		Tts:                  tts,
 		UpdateComputerConfig: updateConfig,
 		FeedBaseURL:          strings.TrimSpace(feedBaseURL),
+		UpdateChannel:        computer.LocalModelsUpdateChannel,
 		Logger:               slog.Default(),
 	}
 }
@@ -1895,6 +1896,16 @@ func resolveStartupLocalModelsToolWithKeys(
 	retireStale bool,
 	publicKeys map[string]ed25519.PublicKey,
 ) (*localmodels.ToolHandle, localmodels.EffectiveKitResolution) {
+	return resolveStartupLocalModelsToolWithChannel(cfgTool, "", environment, retireStale, publicKeys)
+}
+
+func resolveStartupLocalModelsToolWithChannel(
+	cfgTool *localmodels.Tool,
+	configuredChannel string,
+	environment map[string]string,
+	retireStale bool,
+	publicKeys map[string]ed25519.PublicKey,
+) (*localmodels.ToolHandle, localmodels.EffectiveKitResolution) {
 	if cfgTool == nil {
 		res := localmodels.EffectiveKitResolution{
 			Origin: localmodels.KitOriginBundled,
@@ -1927,13 +1938,15 @@ func resolveStartupLocalModelsToolWithKeys(
 		daemonVersion = transport.ReleaseVersion
 	}
 	lingerVersion := resolveLingerAppVersion(environment)
+	updateChannel := localmodels.ResolveConfiguredKitChannel(configuredChannel, environment)
 	resolution := localmodels.ResolveEffectiveKit(toolsRoot, cfgTool, localmodels.ResolveEffectiveKitOptions{
 		VerifyKitManifestOptions: localmodels.VerifyKitManifestOptions{
 			PublicKeys:    publicKeys,
 			LingerVersion: lingerVersion,
 			DaemonVersion: daemonVersion,
 		},
-		RetireStale: retireStale,
+		UpdateChannel: updateChannel,
+		RetireStale:   retireStale,
 	})
 	switch {
 	case resolution.Origin == localmodels.KitOriginActive && resolution.Active != nil:

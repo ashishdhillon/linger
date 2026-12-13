@@ -11,6 +11,11 @@ import { createInterface } from "node:readline";
 import { finished } from "node:stream";
 
 import {
+  ENV_LOCALMODELS_UPDATE_CHANNEL,
+  resolveConfiguredKitChannel,
+  type KitChannel,
+} from "@linger/local-installation/localmodels-active";
+import {
   localModelsConfig,
   localmodelsToolFromEnvironment,
   type LocalmodelsComputerTool,
@@ -304,6 +309,7 @@ export class ComputerDaemonModule implements Module {
   #cancelIdleRestart?: () => void;
   #restarting: Promise<void> = Promise.resolve();
   #env: Readonly<Record<string, string>> | undefined;
+  #launchedKitChannel: KitChannel | undefined;
   #failure: string | undefined;
   // Consecutive launches that never reported a status.
   #startFailures = 0;
@@ -409,10 +415,25 @@ export class ComputerDaemonModule implements Module {
     const envWithDev = this.#options.devLocalmodels
       ? applyDevLocalmodelsEnvironment(baseEnv, this.#options.devLocalmodels)
       : baseEnv;
-    return {
+    const merged: Record<string, string> = {
       ...envWithDev,
       ...(this.#extraEnv ?? {}),
     };
+    merged[ENV_LOCALMODELS_UPDATE_CHANNEL] = resolveConfiguredKitChannel(
+      config.updateChannel,
+      merged,
+    );
+    return merged;
+  }
+
+  #onUpdateChannelChanged(): void {
+    if (!this.#env || !this.#ctx) return;
+    const nextChannel = resolveConfiguredKitChannel(
+      this.#ctx.config.get().updateChannel,
+      { ...this.#env, ...(this.#extraEnv ?? {}) },
+    );
+    if (this.#launchedKitChannel === nextChannel) return;
+    this.#requestRestart(true);
   }
 
   async start(ctx: ModuleContext): Promise<void> {
@@ -420,11 +441,14 @@ export class ComputerDaemonModule implements Module {
     this.#unsubscribe.push(
       // A different (or no) computer identity applies at once.
       ctx.bus.on("computer.changed", () => this.#requestRestart(false)),
-      // New folders or a new name wait for running tasks instead of
-      // cancelling them.
+      // New folders, a new name, or a release-channel change wait for running
+      // tasks instead of cancelling them.
       ctx.bus.on("grants.changed", () => this.#requestRestart(true)),
       ctx.bus.on("computer.renamed", () => this.#requestRestart(true)),
       ctx.bus.on("computer.runtime", () => this.#requestRestart(true)),
+      ctx.bus.on("update.channel_changed", () =>
+        this.#onUpdateChannelChanged(),
+      ),
     );
     const env = this.#options.env ?? {};
     const protect = this.#protect();
@@ -581,6 +605,10 @@ export class ComputerDaemonModule implements Module {
         return;
       }
       let env = this.#launchEnvironment(this.#env, config);
+      this.#launchedKitChannel = resolveConfiguredKitChannel(
+        config.updateChannel,
+        env,
+      );
       if (this.#options.resolveProxy) {
         const startedAt = Date.now();
         const directUrls = [

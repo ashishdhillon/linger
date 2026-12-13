@@ -60,7 +60,9 @@ import {
   inspectNativeProcess,
 } from "@linger/local-installation/native-process";
 import {
+  ENV_LOCALMODELS_UPDATE_CHANNEL,
   isValidSemver,
+  resolveConfiguredKitChannel,
   resolveEffectiveToolSource,
 } from "@linger/local-installation/localmodels-active";
 import {
@@ -1100,6 +1102,10 @@ export class LocalServerModule implements Module {
           ...(!process.env.LINGER_APP_VERSION && appVersion
             ? { LINGER_APP_VERSION: appVersion }
             : {}),
+          [ENV_LOCALMODELS_UPDATE_CHANNEL]: resolveConfiguredKitChannel(
+            this.#ctx?.config.get().updateChannel,
+            process.env,
+          ),
         };
       }),
       readPublishedTool(
@@ -2278,6 +2284,10 @@ export class LocalServerModule implements Module {
     if (!env.LINGER_APP_VERSION && appVersion) {
       env.LINGER_APP_VERSION = appVersion;
     }
+    env[ENV_LOCALMODELS_UPDATE_CHANNEL] = resolveConfiguredKitChannel(
+      this.#ctx?.config.get().updateChannel,
+      env,
+    );
     return env;
   }
 
@@ -2296,6 +2306,10 @@ export class LocalServerModule implements Module {
     if (!base.LINGER_APP_VERSION && appVersion) {
       base.LINGER_APP_VERSION = appVersion;
     }
+    base[ENV_LOCALMODELS_UPDATE_CHANNEL] = resolveConfiguredKitChannel(
+      this.#ctx?.config.get().updateChannel,
+      base,
+    );
     return base;
   }
 
@@ -6535,6 +6549,10 @@ export class LocalServerModule implements Module {
     if (signal.aborted) return;
     const effective = await resolveEffectiveToolSource(home, source, {
       ...(lingerVersion ? { lingerVersion } : {}),
+      updateChannel: resolveConfiguredKitChannel(
+        this.#ctx?.config.get().updateChannel,
+        process.env,
+      ),
       retireStale: true,
     });
     if (!effective.source || signal.aborted) return;
