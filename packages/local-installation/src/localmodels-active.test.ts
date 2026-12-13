@@ -794,6 +794,40 @@ describe("active.json verification, precedence, and lifecycle reconciliation", (
     expect(resChannel.reason).toBe("active_channel_disallowed");
     expect(existsSync(activeKitFilePath(toolsRoot))).toBe(false);
 
+    // 6a. Explicit empty string requestedChannel ("") in active.json is accepted as omitted/unset (Go parity).
+    await writeFile(
+      activeKitFilePath(toolsRoot),
+      JSON.stringify({
+        schema: ACTIVE_KIT_RECORD_SCHEMA,
+        manifestRaw: nextOverFormalManifest.manifestRaw,
+        signature: nextOverFormalManifest.signature,
+        target: currentKitTarget(),
+        kitDir: nextOverFormal.kitDir,
+        updatedAt: "2026-12-06T01:02:03Z",
+        requestedChannel: "",
+      }),
+      { mode: 0o600 },
+    );
+    const verifiedEmptyRequested = await readVerifiedActiveKit(toolsRoot, {
+      publicKeys: signer.publicKeys,
+      lingerVersion: "0.2.5",
+    });
+    expect(verifiedEmptyRequested?.record.requestedChannel).toBeUndefined();
+    const resEmptyRequestedBeta = await resolveEffectiveToolSource(
+      home,
+      formalBaseline,
+      {
+        publicKeys: signer.publicKeys,
+        lingerVersion: "0.2.5",
+        updateChannel: "beta",
+        retireStale: false,
+      },
+    );
+    expect(resEmptyRequestedBeta.origin).toBe("active");
+    expect(
+      resEmptyRequestedBeta.active?.record.requestedChannel,
+    ).toBeUndefined();
+
     // 6. Explicit CLI --channel next (requestedChannel: "next") persists on 0.2.0 baseline even under default stable policy.
     await writeActiveKitRecord(toolsRoot, {
       schema: ACTIVE_KIT_RECORD_SCHEMA,

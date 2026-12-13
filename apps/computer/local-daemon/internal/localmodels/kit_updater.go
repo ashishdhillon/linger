@@ -799,6 +799,12 @@ func (u *KitUpdater) checkLocked(ctx context.Context, opts KitCheckOptions) (sta
 			policyForManifest = KitChannelNext
 		}
 		if !IsChannelAllowedForPolicy(manifest.Channel, manifest.Version, baselineVer, policyForManifest) {
+			if fromPrimaryFeed && manifest.Channel == ch && requestedChannel == "" && curVer != "" {
+				if cmp, cmpErr := CompareKitVersion(manifest.Version, curVer); cmpErr == nil && cmp <= 0 {
+					sawValidResponse = true
+					return kitEvalAlreadyAtOrAbove
+				}
+			}
 			if firstErr == nil {
 				firstErr = fmt.Errorf("channel %q version %s is not allowed under %q policy for baseline %s", manifest.Channel, manifest.Version, policyForManifest, baselineVer)
 				firstErrCode = "channel_disallowed"
@@ -936,8 +942,9 @@ func (u *KitUpdater) checkLocked(ctx context.Context, opts KitCheckOptions) (sta
 		// (rollout.percent == 0), a locally rejected version in rejected.json,
 		// or a verification/policy failure (such as an invalid signature) stops
 		// immediately without falling back to the root track or npm. Explicit
-		// HTTP 403/404 responses on both v4 and root mean the channel pointer
-		// is unpublished and must never bypass channel gating via npm dist-tags;
+		// HTTP 403/404 responses on v4 (even if the legacy root track fails
+		// with 5xx/transport) or on root mean the channel pointer is
+		// unpublished and must never bypass channel gating via npm dist-tags;
 		// npm fallback is reserved strictly for transport/DNS/timeout/5xx CDN
 		// outages.
 		v4URL := fmt.Sprintf("%s/channels/v%d/%s/manifest.json", trimmedFeed, SupportedKitCLIContractMajorV4, ch)
@@ -975,7 +982,7 @@ func (u *KitUpdater) checkLocked(ctx context.Context, opts KitCheckOptions) (sta
 		if primaryErr == nil {
 			primaryErr = v4Err
 		}
-		if !isCDNOutageError(primaryErr) || ctx.Err() != nil {
+		if isTrackNotPublishedError(v4Err) || !isCDNOutageError(primaryErr) || ctx.Err() != nil {
 			if firstErr == nil && primaryErr != nil {
 				firstErr = primaryErr
 				firstErrCode = errorCodeFor(primaryErr, "fetch_failed")

@@ -3839,19 +3839,27 @@ func TestKitUpdaterExplicitCLIChannelNextOver020PersistsAcrossRestart(t *testing
 
 func TestKitUpdaterHTTP403And404NeverFallbackToNpmDistTags(t *testing.T) {
 	for _, tc := range []struct {
-		name           string
-		channel        string
-		cdnStatusCode  int
-		transportError bool
-		expectNpmHits  bool
+		name               string
+		channel            string
+		v4StatusCode       int
+		rootStatusCode     int
+		v4TransportError   bool
+		rootTransportError bool
+		expectNpmHits      bool
+		wantErrorCode      string
 	}{
-		{name: "stable_403_never_hits_npm", channel: KitChannelStable, cdnStatusCode: http.StatusForbidden, expectNpmHits: false},
-		{name: "stable_404_never_hits_npm", channel: KitChannelStable, cdnStatusCode: http.StatusNotFound, expectNpmHits: false},
-		{name: "next_403_never_hits_npm", channel: KitChannelNext, cdnStatusCode: http.StatusForbidden, expectNpmHits: false},
-		{name: "next_404_never_hits_npm", channel: KitChannelNext, cdnStatusCode: http.StatusNotFound, expectNpmHits: false},
-		{name: "stable_503_falls_back_to_npm", channel: KitChannelStable, cdnStatusCode: http.StatusServiceUnavailable, expectNpmHits: true},
-		{name: "next_503_falls_back_to_npm", channel: KitChannelNext, cdnStatusCode: http.StatusServiceUnavailable, expectNpmHits: true},
-		{name: "stable_transport_error_falls_back_to_npm", channel: KitChannelStable, transportError: true, expectNpmHits: true},
+		{name: "stable_403_never_hits_npm", channel: KitChannelStable, v4StatusCode: http.StatusForbidden, rootStatusCode: http.StatusForbidden, expectNpmHits: false, wantErrorCode: "http_status_error"},
+		{name: "stable_404_never_hits_npm", channel: KitChannelStable, v4StatusCode: http.StatusNotFound, rootStatusCode: http.StatusNotFound, expectNpmHits: false, wantErrorCode: "http_status_error"},
+		{name: "next_403_never_hits_npm", channel: KitChannelNext, v4StatusCode: http.StatusForbidden, rootStatusCode: http.StatusForbidden, expectNpmHits: false, wantErrorCode: "http_status_error"},
+		{name: "next_404_never_hits_npm", channel: KitChannelNext, v4StatusCode: http.StatusNotFound, rootStatusCode: http.StatusNotFound, expectNpmHits: false, wantErrorCode: "http_status_error"},
+		{name: "stable_v4_404_root_503_never_hits_npm", channel: KitChannelStable, v4StatusCode: http.StatusNotFound, rootStatusCode: http.StatusServiceUnavailable, expectNpmHits: false, wantErrorCode: "http_status_error"},
+		{name: "stable_v4_403_root_503_never_hits_npm", channel: KitChannelStable, v4StatusCode: http.StatusForbidden, rootStatusCode: http.StatusServiceUnavailable, expectNpmHits: false, wantErrorCode: "http_status_error"},
+		{name: "next_v4_404_root_503_never_hits_npm", channel: KitChannelNext, v4StatusCode: http.StatusNotFound, rootStatusCode: http.StatusServiceUnavailable, expectNpmHits: false, wantErrorCode: "http_status_error"},
+		{name: "stable_v4_404_root_transport_error_never_hits_npm", channel: KitChannelStable, v4StatusCode: http.StatusNotFound, rootTransportError: true, expectNpmHits: false, wantErrorCode: "fetch_failed"},
+		{name: "next_v4_403_root_transport_error_never_hits_npm", channel: KitChannelNext, v4StatusCode: http.StatusForbidden, rootTransportError: true, expectNpmHits: false, wantErrorCode: "fetch_failed"},
+		{name: "stable_503_falls_back_to_npm", channel: KitChannelStable, v4StatusCode: http.StatusServiceUnavailable, rootStatusCode: http.StatusServiceUnavailable, expectNpmHits: true},
+		{name: "next_503_falls_back_to_npm", channel: KitChannelNext, v4StatusCode: http.StatusServiceUnavailable, rootStatusCode: http.StatusServiceUnavailable, expectNpmHits: true},
+		{name: "stable_transport_error_falls_back_to_npm", channel: KitChannelStable, v4TransportError: true, expectNpmHits: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := setupKitUpdaterTestEnv(t, "0.2.0")
@@ -3877,6 +3885,14 @@ func TestKitUpdaterHTTP403And404NeverFallbackToNpmDistTags(t *testing.T) {
 			}
 
 			var npmHits atomic.Int32
+			closeConn := func(w http.ResponseWriter) {
+				hj, ok := w.(http.Hijacker)
+				if ok {
+					if conn, _, hErr := hj.Hijack(); hErr == nil {
+						_ = conn.Close()
+					}
+				}
+			}
 			ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if strings.Contains(r.Host, "npmjs.org") || strings.Contains(r.Host, "npmmirror.com") {
 					npmHits.Add(1)
@@ -3890,17 +3906,20 @@ func TestKitUpdaterHTTP403And404NeverFallbackToNpmDistTags(t *testing.T) {
 					}
 					return
 				}
-				if strings.HasPrefix(r.URL.Path, "/cli/localmodels/channels/") {
-					if tc.transportError {
-						hj, ok := w.(http.Hijacker)
-						if ok {
-							if conn, _, hErr := hj.Hijack(); hErr == nil {
-								_ = conn.Close()
-								return
-							}
-						}
+				if strings.HasPrefix(r.URL.Path, "/cli/localmodels/channels/v4/") {
+					if tc.v4TransportError {
+						closeConn(w)
+						return
 					}
-					w.WriteHeader(tc.cdnStatusCode)
+					w.WriteHeader(tc.v4StatusCode)
+					return
+				}
+				if strings.HasPrefix(r.URL.Path, "/cli/localmodels/channels/") {
+					if tc.rootTransportError {
+						closeConn(w)
+						return
+					}
+					w.WriteHeader(tc.rootStatusCode)
 					return
 				}
 				if r.URL.Path == "/cli/localmodels/"+ver+"/manifest.json" {
@@ -3941,12 +3960,129 @@ func TestKitUpdaterHTTP403And404NeverFallbackToNpmDistTags(t *testing.T) {
 				}
 				return
 			}
-			if err == nil || st.State != KitUpdateStateFailed || st.ErrorCode != "http_status_error" {
-				t.Fatalf("expected HTTP %d to fail closed with http_status_error, got st=%+v err=%v", tc.cdnStatusCode, st, err)
+			if err == nil || st.State != KitUpdateStateFailed || st.ErrorCode != tc.wantErrorCode {
+				t.Fatalf("expected fail closed with %s, got st=%+v err=%v", tc.wantErrorCode, st, err)
 			}
 			if npmHits.Load() != 0 {
-				t.Fatalf("HTTP %d on %s channel unexpectedly fell back to npm %d times; want 0", tc.cdnStatusCode, tc.channel, npmHits.Load())
+				t.Fatalf("case %s unexpectedly fell back to npm %d times; want 0", tc.name, npmHits.Load())
 			}
 		})
 	}
+}
+
+func TestKitUpdaterLegacyRootPrereleaseOnFormal020StableChannel(t *testing.T) {
+	t.Run("older_legacy_v3_prerelease_on_channels_stable_settles_up_to_date_with_zero_npm_hits", func(t *testing.T) {
+		env := setupKitUpdaterTestEnv(t, "0.2.0")
+		legacyArch := buildRunnableKitArchive(t, "0.1.0.dev116", strings.Repeat("e", 40), fakeKitPythonConfig{})
+		legacyRaw, legacySig := signKitManifestForArchive(t, env.signer, KitChannelStable, 116, legacyArch, nil, nil)
+
+		var npmHits atomic.Int32
+		ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.Host, "npmjs.org") || strings.Contains(r.Host, "npmmirror.com") {
+				npmHits.Add(1)
+				http.NotFound(w, r)
+				return
+			}
+			switch r.URL.Path {
+			case "/cli/localmodels/channels/v4/stable/manifest.json",
+				"/cli/localmodels/channels/v4/stable/manifest.json.sig":
+				http.NotFound(w, r)
+			case "/cli/localmodels/channels/stable/manifest.json":
+				_, _ = w.Write(legacyRaw)
+			case "/cli/localmodels/channels/stable/manifest.json.sig":
+				_, _ = w.Write([]byte(legacySig))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer ts.Close()
+
+		updater := NewKitUpdater(KitUpdaterOptions{
+			ToolHandle:         env.handle,
+			BundledTool:        env.bundled,
+			ToolsRoot:          env.toolsRoot,
+			StateDirectory:     env.stateDir,
+			BaseDirectory:      env.baseDir,
+			ComputerID:         "comp-legacy-v3-stable",
+			LingerVersion:      "0.2.5",
+			DaemonVersion:      "0.79.0",
+			PublicKeys:         env.signer.publicKeys(),
+			HTTPClient:         newRoutedTLSClient(ts),
+			DisableNpmFallback: false,
+			DisableAutoCheck:   true,
+		})
+		defer updater.Close()
+
+		// Default/background check must settle up_to_date without triggering an error banner.
+		st, err := updater.Check(context.Background(), KitCheckOptions{})
+		if err != nil {
+			t.Fatalf("expected up_to_date for older legacy stable prerelease, got err=%v st=%+v", err, st)
+		}
+		if st.State != KitUpdateStateUpToDate || st.ErrorCode != "" || st.AvailableVersion != "" {
+			t.Fatalf("expected clean up_to_date, got %+v", st)
+		}
+		if npmHits.Load() != 0 {
+			t.Fatalf("unexpected npm fallback hits: %d", npmHits.Load())
+		}
+
+		// Explicit --channel stable check still fails closed with channel_disallowed.
+		explicitSt, explicitErr := updater.Check(context.Background(), KitCheckOptions{Channel: KitChannelStable})
+		if explicitErr == nil || explicitSt.State != KitUpdateStateFailed || explicitSt.ErrorCode != "channel_disallowed" {
+			t.Fatalf("expected explicit --channel stable to fail closed with channel_disallowed, got st=%+v err=%v", explicitSt, explicitErr)
+		}
+		if npmHits.Load() != 0 {
+			t.Fatalf("unexpected npm fallback hits after explicit check: %d", npmHits.Load())
+		}
+	})
+
+	t.Run("newer_disallowed_prerelease_on_channels_stable_still_fails_closed", func(t *testing.T) {
+		env := setupKitUpdaterTestEnv(t, "0.2.0")
+		newerRC := buildRunnableKitArchive(t, "0.2.1rc1", strings.Repeat("f", 40), fakeKitPythonConfig{})
+		newerRaw, newerSig := signKitManifestForArchive(t, env.signer, KitChannelStable, 210, newerRC, nil, nil)
+
+		var npmHits atomic.Int32
+		ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.Host, "npmjs.org") || strings.Contains(r.Host, "npmmirror.com") {
+				npmHits.Add(1)
+				http.NotFound(w, r)
+				return
+			}
+			switch r.URL.Path {
+			case "/cli/localmodels/channels/v4/stable/manifest.json",
+				"/cli/localmodels/channels/v4/stable/manifest.json.sig":
+				http.NotFound(w, r)
+			case "/cli/localmodels/channels/stable/manifest.json":
+				_, _ = w.Write(newerRaw)
+			case "/cli/localmodels/channels/stable/manifest.json.sig":
+				_, _ = w.Write([]byte(newerSig))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer ts.Close()
+
+		updater := NewKitUpdater(KitUpdaterOptions{
+			ToolHandle:         env.handle,
+			BundledTool:        env.bundled,
+			ToolsRoot:          env.toolsRoot,
+			StateDirectory:     env.stateDir,
+			BaseDirectory:      env.baseDir,
+			ComputerID:         "comp-newer-prerelease-stable",
+			LingerVersion:      "0.2.5",
+			DaemonVersion:      "0.79.0",
+			PublicKeys:         env.signer.publicKeys(),
+			HTTPClient:         newRoutedTLSClient(ts),
+			DisableNpmFallback: false,
+			DisableAutoCheck:   true,
+		})
+		defer updater.Close()
+
+		st, err := updater.Check(context.Background(), KitCheckOptions{})
+		if err == nil || st.State != KitUpdateStateFailed || st.ErrorCode != "channel_disallowed" {
+			t.Fatalf("expected newer disallowed prerelease on channels/stable to fail closed with channel_disallowed, got st=%+v err=%v", st, err)
+		}
+		if npmHits.Load() != 0 {
+			t.Fatalf("unexpected npm fallback hits: %d", npmHits.Load())
+		}
+	})
 }

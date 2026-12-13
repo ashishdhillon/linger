@@ -129,7 +129,8 @@
     version floor — never bypassing an explicit `rollout.percent == 0`
     kill-switch, a locally rejected version in `rejected.json`, or a v4
     verification/policy failure (such as an invalid Ed25519 signature).
-    Explicit HTTP 403/404 responses on both v4 and root mean the channel
+    Explicit HTTP 403/404 responses on v4 (even if the legacy root probe
+    encounters a 5xx or transport error) or on root mean the channel
     pointer is unpublished and never fall back to npm dist-tags; region-ordered
     npm dist-tag fallback runs strictly on transport/DNS/timeout or HTTP 5xx
     CDN outages (optional `LINGER_LOCALMODELS_KIT_FEED_URL` overrides

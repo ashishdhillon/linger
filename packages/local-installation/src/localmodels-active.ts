@@ -1878,7 +1878,7 @@ export async function readVerifiedActiveKit(
     throw new Error("active.json is missing required fields");
   }
   let requestedChannel: KitChannel | undefined;
-  if (parsed.requestedChannel !== undefined) {
+  if (parsed.requestedChannel !== undefined && parsed.requestedChannel !== "") {
     if (
       parsed.requestedChannel !== "stable" &&
       parsed.requestedChannel !== "next"
